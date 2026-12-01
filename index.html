@@ -1466,6 +1466,14 @@ async function openOrderDetails(orderNo) {
   document.body.appendChild(modal)
 }
 
+function normalizeBannerLink(value) {
+  let link = String(value || '').trim()
+  if (!link) return ''
+  if (/^https?:\/\//i.test(link)) return link
+  if (!link.startsWith('/')) link = '/' + link
+  return link
+}
+
 async function renderBanners(view) {
   const res = await api('admin', { action: 'getBanners' })
   const list = res.list || []
@@ -1473,16 +1481,23 @@ async function renderBanners(view) {
   view.innerHTML = `
     <form class="tools" id="bannerForm">
       <input name="imageFile" type="file" accept="image/*" required>
-      <input name="link" placeholder="跳转链接，可空" style="width:220px">
+      <input name="link" placeholder="/pages/product-detail/product-detail?id=商品ID" style="width:320px">
       <button class="btn">上传并添加</button>
     </form>
-    <div class="hint" style="margin:-6px 0 12px">轮播图从电脑选择，会自动上传到云存储。</div>
+    <div class="hint" style="margin:-6px 0 12px">跳转必须填小程序商品页路径，例如 /pages/product-detail/product-detail?id=后面跟商品ID。空着的轮播点了不会进详情。</div>
     <div class="card"><table>
       <tr><th></th><th>链接</th><th>排序</th><th></th></tr>
       ${list.map(b => `<tr>
         <td>${showSrc(b.imageUrl, urls) ? `<img class="thumb" src="${esc(showSrc(b.imageUrl, urls))}">` : ''}</td>
-        <td>${esc(b.link || '无')}</td><td>${b.sortOrder || 0}</td>
-        <td><button class="btn danger small" data-del="${b._id}">删除</button></td>
+        <td>
+          <input data-link-id="${esc(b._id)}" value="${esc(b.link || '')}" placeholder="还没配跳转" style="width:100%;min-width:260px">
+          ${b.link ? (String(b.link).includes('/pages/product-detail/product-detail?id=') ? '' : '<div class="hint" style="color:#c45c4a">这个路径在小程序里打不开</div>') : '<div class="hint" style="color:#c45c4a">这张点了进不了详情</div>'}
+        </td>
+        <td>${b.sortOrder || 0}</td>
+        <td class="actions">
+          <button class="btn ghost small" data-save="${esc(b._id)}">保存链接</button>
+          <button class="btn danger small" data-del="${esc(b._id)}">删除</button>
+        </td>
       </tr>`).join('') || '<tr><td colspan="4">暂无轮播</td></tr>'}
     </table></div>`
   document.getElementById('bannerForm').onsubmit = async (e) => {
@@ -1492,15 +1507,28 @@ async function renderBanners(view) {
     try {
       toast('正在上传图片…')
       const uploaded = await uploadLocalImage(file, 'banners')
-      await api('admin', { action: 'addBanner', imageUrl: uploaded.fileID, link: fd.get('link'), sortOrder: list.length })
+      await api('admin', { action: 'addBanner', imageUrl: uploaded.fileID, link: normalizeBannerLink(fd.get('link')), sortOrder: list.length })
       toast('已添加')
       renderBanners(view)
     } catch (ex) { toast(ex.message) }
   }
   view.onclick = async (e) => {
-    if (!e.target.dataset.del || !confirm('删除这张轮播？')) return
-    try { await api('admin', { action: 'deleteBanner', bannerId: e.target.dataset.del }); toast('已删除'); renderBanners(view) }
-    catch (ex) { toast(ex.message) }
+    const saveId = e.target.dataset.save
+    const delId = e.target.dataset.del
+    try {
+      if (saveId) {
+        const input = view.querySelector('input[data-link-id="' + saveId + '"]')
+        const link = normalizeBannerLink(input ? input.value : '')
+        await api('admin', { action: 'updateBanner', bannerId: saveId, link })
+        toast(link ? '链接已保存' : '已清空跳转')
+        renderBanners(view)
+      }
+      if (delId && confirm('删除这张轮播？')) {
+        await api('admin', { action: 'deleteBanner', bannerId: delId })
+        toast('已删除')
+        renderBanners(view)
+      }
+    } catch (ex) { toast(ex.message) }
   }
 }
 
