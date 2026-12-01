@@ -800,7 +800,43 @@ function isMaterialRow(row) {
   return Object.keys(row).some(item => String(item).includes('商城素材'))
 }
 
+function headerNames(row) {
+  return Object.keys(row || {}).map(item => String(item).trim()).filter(Boolean)
+}
+
+function hasHeader(headers, names) {
+  return names.some(name => headers.some(item => item.toLowerCase() === String(name).toLowerCase() || item.includes(name)))
+}
+
+function assertImportHeaders(rows, kind) {
+  if (!rows.length) throw new Error('表格是空的')
+  const headers = headerNames(rows[0])
+  if (kind === 'material') {
+    const need = [
+      ['产品名称', '商品名称', '名称'],
+      ['分类'],
+      ['终端供价', '售价', '价格'],
+      ['商城素材']
+    ]
+    const missing = need.filter(group => !hasHeader(headers, group)).map(group => group[0])
+    if (missing.length) throw new Error('素材包表表头不对，缺少：' + missing.join('、') + '。请用原来的货盘格式，字段可以少但不能乱改表头。')
+    return
+  }
+  const need = [
+    ['名称', '商品名称', 'name'],
+    ['分类', 'category'],
+    ['价格', 'price'],
+    ['库存', 'stock']
+  ]
+  const missing = need.filter(group => !hasHeader(headers, group)).map(group => group[0])
+  if (missing.length) throw new Error('商品表表头不对，缺少：' + missing.join('、') + '。请先下载后台模板，按模板列名填写。可以少填可选列，但名称、分类、价格、库存这几列必须有。')
+  const allowed = ['名称', '商品名称', 'name', '品牌', 'brand', '分类', 'category', '价格', 'price', '原价', 'originalPrice', '库存', 'stock', '图片', '图片链接', 'images', '描述', 'description', '热销', 'isHot', '新品', 'isNew', '状态', 'status']
+  const strange = headers.filter(item => !allowed.some(name => item.toLowerCase() === name.toLowerCase() || item.includes(name)))
+  if (strange.length) throw new Error('表头有不认识的列：' + strange.slice(0, 6).join('、') + '。请用后台「下载模板」的格式，不要直接上传别的表格。')
+}
+
 function parseMaterialSheet(rows) {
+  assertImportHeaders(rows, 'material')
   return rows.map((row, index) => {
     const spec = String(cellIncludes(row, '规格') || '').trim()
     const params = String(cellIncludes(row, '产品参数') || '').trim()
@@ -808,11 +844,11 @@ function parseMaterialSheet(rows) {
     const warranty = String(cellIncludes(row, '保质期') || cellIncludes(row, '产品质保') || '').trim()
     return {
       row: index + 2,
-      name: String(cellIncludes(row, '产品名称') || '').trim(),
+      name: String(cellIncludes(row, '产品名称') || cellIncludes(row, '商品名称') || cellIncludes(row, '名称') || '').trim(),
       brand: String(cellIncludes(row, '品牌') || '').trim(),
       category: String(cellIncludes(row, '分类') || '').trim(),
-      price: cellIncludes(row, '终端供价') || cellIncludes(row, '售价'),
-      originalPrice: cellIncludes(row, '电商到手价') || cellIncludes(row, '门店零售价') || cellIncludes(row, '划线价'),
+      price: cellIncludes(row, '终端供价') || cellIncludes(row, '售价') || cellIncludes(row, '价格'),
+      originalPrice: cellIncludes(row, '电商到手价') || cellIncludes(row, '门店零售价') || cellIncludes(row, '划线价') || cellIncludes(row, '原价'),
       description: [selling, spec && ('规格：' + spec), params && ('参数：' + params), warranty && ('保质期：' + warranty)].filter(Boolean).join('\n'),
       materialUrl: String(cellIncludes(row, '商城素材') || '').trim()
     }
@@ -822,9 +858,14 @@ function parseMaterialSheet(rows) {
 function parseProductSheet(buffer) {
   if (!window.XLSX) throw new Error('Excel 组件还没加载完成')
   const book = XLSX.read(buffer, { type: 'array' })
+  if (!book.SheetNames.length) throw new Error('表格里没有工作表')
   const sheet = book.Sheets[book.SheetNames[0]]
   const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' })
-  if (rows.some(isMaterialRow)) return { kind: 'material', rows: parseMaterialSheet(rows) }
+  if (!rows.length) throw new Error('表格没有数据行')
+  if (rows.some(isMaterialRow) || hasHeader(headerNames(rows[0]), ['商城素材', '终端供价', '产品名称'])) {
+    return { kind: 'material', rows: parseMaterialSheet(rows) }
+  }
+  assertImportHeaders(rows, 'plain')
   return { kind: 'plain', rows: rows.map((row, index) => {
     const images = splitImageCell(sheetCell(row, ['图片', '图片链接', 'images']))
     return {
@@ -960,7 +1001,7 @@ async function renderProducts(view) {
       <button class="btn ghost" id="prodImport" type="button">导入 Excel</button>
       <input id="prodFile" class="hidden" type="file" accept=".xlsx,.xls,.csv">
     </div>
-    <p class="hint">${belowCost ? '正在只显示售价低于成本价的商品。再点一次「售价低于成本」恢复全部。' : '成本价是原来的红色供价。划线价是黑色划掉的价格。售价是打八折后顾客付款的价格。勾选商品后可批量删除，一次最多 50 个。'}</p>
+    <p class="hint">${belowCost ? '正在只显示售价低于成本价的商品。再点一次「售价低于成本」或右上角「显示全部商品」恢复全部。' : '成本价是原来的红色供价。划线价是黑色划掉的价格。售价是打八折后顾客付款的价格。导入 Excel 必须用「下载模板」或原来的货盘表头，格式不对会直接拒绝。勾选商品后可批量删除，一次最多 50 个。'}</p>
     <div class="card"><table>
       <tr>
         <th style="width:36px"><input id="prodSelectAll" type="checkbox" aria-label="全选本页" ${list.length ? '' : 'disabled'}></th>
