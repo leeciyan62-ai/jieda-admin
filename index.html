@@ -726,10 +726,16 @@ async function loadCategories() {
   return categories
 }
 
+function productBannerLink(id) {
+  return id ? '/pages/product-detail/product-detail?id=' + id : ''
+}
+
 function productForm(p = {}) {
   const opts = categories.map(c => `<option value="${c._id}" ${c._id === p.categoryId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')
+  const bannerLink = productBannerLink(p._id)
   return `<div class="modal" id="modal"><form class="card" id="productForm">
     <h3>${p._id ? '编辑商品' : '新增商品'}</h3>
+    ${p._id ? `<div class="hint" style="margin:0 0 10px">商品ID：<code id="productIdText">${esc(p._id)}</code> <button type="button" class="btn ghost small" id="copyProductId">复制ID</button> <button type="button" class="btn ghost small" id="copyBannerLink">复制轮播链接</button><div style="margin-top:6px">轮播跳转填：<code>${esc(bannerLink)}</code></div></div>` : ''}
     <label>名称</label><input name="name" value="${esc(p.name)}" required>
     <div class="row2">
       <div><label>售价</label><input name="price" type="number" step="0.01" value="${p.price || ''}" required><div class="hint">打八折后顾客付款的价格</div></div>
@@ -958,7 +964,7 @@ async function renderProducts(view) {
       <tr><th></th><th>名称</th><th>品牌</th><th>分类</th><th>成本价</th><th>划线价</th><th>售价</th><th>库存</th><th>销量</th><th>状态</th><th></th></tr>
       ${list.map(p => `<tr>
         <td>${showSrc((p.images || [])[0], urls) ? `<img class="thumb" src="${esc(showSrc((p.images || [])[0], urls))}">` : ''}${(p.images || []).length > 1 ? `<div class="hint">${p.images.length} 张</div>` : ''}</td>
-        <td>${esc(p.name)}</td><td>${esc(p.brand || '')}</td><td>${esc(catName(p.categoryId))}</td>
+        <td>${esc(p.name)}<div class="hint">ID：${esc(p._id)} <button type="button" class="btn ghost small" data-copy-id="${esc(p._id)}">复制</button> <button type="button" class="btn ghost small" data-copy-link="${esc(productBannerLink(p._id))}">复制轮播链接</button></div></td><td>${esc(p.brand || '')}</td><td>${esc(catName(p.categoryId))}</td>
         <td>${shownPrice(p.costPrice)}</td><td>${shownPrice(p.originalPrice)}</td><td>${shownPrice(p.price)}</td><td>${p.stock || 0}</td><td>${Number(p.sales) || 0}</td>
         <td><span class="tag ${p.status === 'on' ? 'on' : 'off'}">${p.status === 'on' ? '在售' : '下架'}</span></td>
         <td class="actions">
@@ -1012,6 +1018,24 @@ async function renderProducts(view) {
       paint()
     }
     document.getElementById('cancelModal').onclick = () => document.getElementById('modal').remove()
+    const copyProductId = document.getElementById('copyProductId')
+    if (copyProductId) {
+      copyProductId.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(p._id)
+          toast('商品ID已复制')
+        } catch (ex) { toast('复制失败，请手动选中复制') }
+      }
+    }
+    const copyBannerLink = document.getElementById('copyBannerLink')
+    if (copyBannerLink) {
+      copyBannerLink.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(productBannerLink(p._id))
+          toast('轮播链接已复制')
+        } catch (ex) { toast('复制失败，请手动选中复制') }
+      }
+    }
     document.getElementById('productForm').onsubmit = async (e) => {
       e.preventDefault()
       const fd = new FormData(e.target)
@@ -1141,6 +1165,20 @@ async function renderProducts(view) {
   view.onclick = async (e) => {
     const t = e.target
     try {
+      if (t.dataset.copyId) {
+        try {
+          await navigator.clipboard.writeText(t.dataset.copyId)
+          toast('商品ID已复制')
+        } catch (ex) { toast('复制失败，请手动选中复制') }
+        return
+      }
+      if (t.dataset.copyLink) {
+        try {
+          await navigator.clipboard.writeText(t.dataset.copyLink)
+          toast('轮播链接已复制')
+        } catch (ex) { toast('复制失败，请手动选中复制') }
+        return
+      }
       if (t.dataset.edit) openForm(list.find(p => p._id === t.dataset.edit))
       if (t.dataset.status) {
         await api('admin', { action: 'updateProduct', productId: t.dataset.status, status: t.dataset.next })
@@ -1484,18 +1522,20 @@ async function renderBanners(view) {
       <input name="link" placeholder="/pages/product-detail/product-detail?id=商品ID" style="width:320px">
       <button class="btn">上传并添加</button>
     </form>
-    <div class="hint" style="margin:-6px 0 12px">跳转必须填小程序商品页路径，例如 /pages/product-detail/product-detail?id=后面跟商品ID。空着的轮播点了不会进详情。</div>
+    <div class="hint" style="margin:-6px 0 12px">下面每张轮播都能直接改链接，改完点「保存」。去商品页复制「轮播链接」贴过来最省事。</div>
     <div class="card"><table>
-      <tr><th></th><th>链接</th><th>排序</th><th></th></tr>
+      <tr><th></th><th>编辑跳转链接</th><th>排序</th><th></th></tr>
       ${list.map(b => `<tr>
         <td>${showSrc(b.imageUrl, urls) ? `<img class="thumb" src="${esc(showSrc(b.imageUrl, urls))}">` : ''}</td>
         <td>
-          <input data-link-id="${esc(b._id)}" value="${esc(b.link || '')}" placeholder="还没配跳转" style="width:100%;min-width:260px">
-          ${b.link ? (String(b.link).includes('/pages/product-detail/product-detail?id=') ? '' : '<div class="hint" style="color:#c45c4a">这个路径在小程序里打不开</div>') : '<div class="hint" style="color:#c45c4a">这张点了进不了详情</div>'}
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <input data-link-id="${esc(b._id)}" value="${esc(b.link || '')}" placeholder="还没配跳转" style="flex:1;min-width:260px">
+            <button class="btn small" type="button" data-save="${esc(b._id)}">保存</button>
+          </div>
+          ${b.link ? (String(b.link).includes('/pages/product-detail/product-detail?id=') ? '<div class="hint">已配置，首页可点击</div>' : '<div class="hint" style="color:#c45c4a">这个路径在小程序里打不开，请改成商品页链接</div>') : '<div class="hint" style="color:#c45c4a">还没配置，首页点了不会进详情</div>'}
         </td>
         <td>${b.sortOrder || 0}</td>
         <td class="actions">
-          <button class="btn ghost small" data-save="${esc(b._id)}">保存链接</button>
           <button class="btn danger small" data-del="${esc(b._id)}">删除</button>
         </td>
       </tr>`).join('') || '<tr><td colspan="4">暂无轮播</td></tr>'}
