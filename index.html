@@ -955,14 +955,19 @@ async function renderProducts(view) {
       <button class="btn" id="prodSearch">搜索</button>
       <button class="btn" id="prodBelowCost" type="button">${belowCost ? '显示全部商品' : '售价低于成本'}</button>
       <button class="btn" id="prodAdd">新增商品</button>
+      <button class="btn danger" id="prodBatchDelete" type="button">批量删除</button>
       <button class="btn ghost" id="prodTemplate" type="button">下载模板</button>
       <button class="btn ghost" id="prodImport" type="button">导入 Excel</button>
       <input id="prodFile" class="hidden" type="file" accept=".xlsx,.xls,.csv">
     </div>
-    <p class="hint">${belowCost ? '正在只显示售价低于成本价的商品。再点一次「售价低于成本」恢复全部。' : '成本价是原来的红色供价。划线价是黑色划掉的价格。售价是打八折后顾客付款的价格。'}</p>
+    <p class="hint">${belowCost ? '正在只显示售价低于成本价的商品。再点一次「售价低于成本」恢复全部。' : '成本价是原来的红色供价。划线价是黑色划掉的价格。售价是打八折后顾客付款的价格。勾选商品后可批量删除，一次最多 50 个。'}</p>
     <div class="card"><table>
-      <tr><th></th><th>名称</th><th>品牌</th><th>分类</th><th>成本价</th><th>划线价</th><th>售价</th><th>库存</th><th>销量</th><th>状态</th><th></th></tr>
+      <tr>
+        <th style="width:36px"><input id="prodSelectAll" type="checkbox" aria-label="全选本页" ${list.length ? '' : 'disabled'}></th>
+        <th></th><th>名称</th><th>品牌</th><th>分类</th><th>成本价</th><th>划线价</th><th>售价</th><th>库存</th><th>销量</th><th>状态</th><th></th>
+      </tr>
       ${list.map(p => `<tr>
+        <td><input class="prod-check" type="checkbox" value="${esc(p._id)}" aria-label="选择商品"></td>
         <td>${showSrc((p.images || [])[0], urls) ? `<img class="thumb" src="${esc(showSrc((p.images || [])[0], urls))}">` : ''}${(p.images || []).length > 1 ? `<div class="hint">${p.images.length} 张</div>` : ''}</td>
         <td>${esc(p.name)}<div class="hint">ID：${esc(p._id)} <button type="button" class="btn ghost small" data-copy-id="${esc(p._id)}">复制</button> <button type="button" class="btn ghost small" data-copy-link="${esc(productBannerLink(p._id))}">复制轮播链接</button></div></td><td>${esc(p.brand || '')}</td><td>${esc(catName(p.categoryId))}</td>
         <td>${shownPrice(p.costPrice)}</td><td>${shownPrice(p.originalPrice)}</td><td>${shownPrice(p.price)}</td><td>${p.stock || 0}</td><td>${Number(p.sales) || 0}</td>
@@ -972,7 +977,7 @@ async function renderProducts(view) {
           <button class="btn ghost small" data-status="${p._id}" data-next="${p.status === 'on' ? 'off' : 'on'}">${p.status === 'on' ? '下架' : '上架'}</button>
           <button class="btn danger small" data-del="${p._id}">删除</button>
         </td>
-      </tr>`).join('') || '<tr><td colspan="11">暂无商品</td></tr>'}
+      </tr>`).join('') || '<tr><td colspan="12">暂无商品</td></tr>'}
     </table>${pager('products', res.total, '件')}</div>`
   const openForm = async (p) => {
     const existing = (p && p.images) || []
@@ -1077,6 +1082,38 @@ async function renderProducts(view) {
     listFilters.products.belowCost = !listFilters.products.belowCost
     listFilters.products.page = 1
     render()
+  }
+  const selectAll = document.getElementById('prodSelectAll')
+  const checkedIds = () => [...view.querySelectorAll('.prod-check:checked')].map(el => el.value)
+  if (selectAll) {
+    selectAll.onchange = () => {
+      view.querySelectorAll('.prod-check').forEach(el => { el.checked = selectAll.checked })
+    }
+  }
+  document.getElementById('prodBatchDelete').onclick = async () => {
+    const ids = checkedIds()
+    if (!ids.length) {
+      toast('先勾选要删除的商品')
+      return
+    }
+    if (ids.length > 50) {
+      toast('一次最多删除 50 个')
+      return
+    }
+    if (!confirm('确定删除选中的 ' + ids.length + ' 个商品？删除后不能恢复。')) return
+    const button = document.getElementById('prodBatchDelete')
+    button.disabled = true
+    const previous = button.textContent
+    button.textContent = '删除中…'
+    try {
+      const result = await api('admin', { action: 'deleteProducts', productIds: ids })
+      toast('已删除 ' + (result.removed || ids.length) + ' 个商品')
+      renderProducts(view)
+    } catch (ex) {
+      toast(ex.message)
+      button.disabled = false
+      button.textContent = previous
+    }
   }
   document.getElementById('prodAdd').onclick = () => openForm()
   document.getElementById('prodTemplate').onclick = downloadProductTemplate
