@@ -1312,8 +1312,12 @@ async function renderNotice(view) {
 
 async function renderShop(view) {
   const display = await api('admin', { action: 'getShopDisplay' })
+  const promo = await api('admin', { action: 'getRechargePromo' }).catch(() => null)
   if (tab !== 'shop') return
   view._display = display
+  view._promo = promo || { enabled: true, threshold: 500, gift: 100, giftRatioPct: 10, startTime: '', endTime: '' }
+  const promoStart = dateInput(view._promo.startTime) || dateInput(new Date())
+  const promoEnd = dateInput(view._promo.endTime) || dateInput(new Date(Date.now() + 90 * 86400000))
   const urls = await cloudUrls([display.serviceQr || ''])
   const qr = showSrc(display.serviceQr, urls)
   view.innerHTML = `
@@ -1339,6 +1343,28 @@ async function renderShop(view) {
           ${display.serviceQr ? '<button class="btn ghost" id="serviceQrClear" type="button">移除</button>' : ''}
         </div>
       </div>
+      <div class="card">
+        <h3 style="margin:0 0 6px">首充赠送活动</h3>
+        <p class="hint">用户第一次充值达到门槛，就送一笔赠送金到他的钱包，每个账号只送一次。本金和赠送金分开记：下单时赠送金每单最多抵订单金额的一小部分，其余先扣本金，不够的再微信支付。把开关关掉、或者结束时间改成过去的时间，活动立即下线，新充值不再赠送（已经送出去的赠送金还能继续用）。保存后小程序约两分钟内生效。</p>
+        <form id="promoForm">
+          <label>活动开关</label>
+          <select name="enabled">
+            <option value="true" ${view._promo.enabled !== false ? 'selected' : ''}>开启</option>
+            <option value="false" ${view._promo.enabled === false ? 'selected' : ''}>关闭（下线）</option>
+          </select>
+          <div class="row2">
+            <div><label>开始时间</label><input name="startTime" type="datetime-local" required value="${promoStart}"></div>
+            <div><label>结束时间</label><input name="endTime" type="datetime-local" required value="${promoEnd}"></div>
+          </div>
+          <div class="row2">
+            <div><label>首充门槛（元）</label><input name="threshold" type="number" min="1" max="100000" step="1" value="${Number(view._promo.threshold) || 500}"></div>
+            <div><label>赠送金额（元）</label><input name="gift" type="number" min="0" max="100000" step="1" value="${Number(view._promo.gift) || 0}"></div>
+          </div>
+          <label>赠送金每单最多抵扣比例（%）</label>
+          <input name="giftRatioPct" type="number" min="0" max="50" step="1" value="${Number(view._promo.giftRatioPct ?? 10)}">
+          <button class="btn" style="margin-top:14px" type="submit">保存活动设置</button>
+        </form>
+      </div>
     </div>`
   document.getElementById('salesForm').onsubmit = async (e) => {
     e.preventDefault()
@@ -1351,6 +1377,23 @@ async function renderShop(view) {
         serviceQr: view._display.serviceQr || ''
       })
       toast('展示销量已保存')
+      renderShop(view)
+    } catch (ex) { toast(ex.message) }
+  }
+  document.getElementById('promoForm').onsubmit = async (e) => {
+    e.preventDefault()
+    const fd = new FormData(e.target)
+    try {
+      await api('admin', {
+        action: 'saveRechargePromo',
+        enabled: fd.get('enabled') === 'true',
+        startTime: fd.get('startTime'),
+        endTime: fd.get('endTime'),
+        threshold: fd.get('threshold'),
+        gift: fd.get('gift'),
+        giftRatioPct: fd.get('giftRatioPct')
+      })
+      toast('首充活动已保存')
       renderShop(view)
     } catch (ex) { toast(ex.message) }
   }
