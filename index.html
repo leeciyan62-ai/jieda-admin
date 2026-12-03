@@ -1790,17 +1790,191 @@ async function renderBanners(view) {
   }
 }
 
+function parseReviewSheet(buffer) {
+  if (!window.XLSX) throw new Error('Excel 组件还没加载完成')
+  const book = XLSX.read(buffer, { type: 'array', cellDates: true })
+  if (!book.SheetNames.length) throw new Error('表格里没有工作表')
+  const sheet = book.Sheets[book.SheetNames[0]]
+  const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' })
+  if (!rows.length) throw new Error('表格没有数据行')
+  const headers = headerNames(rows[0])
+  if (!hasHeader(headers, ['商品ID', '商品名称', '商品'])) throw new Error('评价表表头不对，缺少「商品ID」或「商品名称」列。请先下载评价模板。')
+  if (!hasHeader(headers, ['评价内容', '内容', '评论'])) throw new Error('评价表表头不对，缺少「评价内容」列。请先下载评价模板。')
+  return rows.map((row, index) => {
+    let when = sheetCell(row, ['评价时间', '时间', '日期', 'createTime'])
+    if (when instanceof Date) when = when.toISOString()
+    else if (typeof when === 'number' && when > 20000) when = new Date(Date.UTC(1899, 11, 30) + when * 86400000).toISOString()
+    return {
+      row: index + 2,
+      productId: String(sheetCell(row, ['商品ID', '商品id', 'productId']) || '').trim(),
+      productName: String(sheetCell(row, ['商品名称', '商品', 'productName']) || '').trim(),
+      nickName: String(sheetCell(row, ['评价人', '昵称', '用户', 'nickName']) || '').trim(),
+      rating: sheetCell(row, ['评分', '星级', 'rating']),
+      content: String(sheetCell(row, ['评价内容', '内容', '评论', 'content']) || '').trim(),
+      createTime: when || '',
+      images: splitImageCell(sheetCell(row, ['图片', '评价图片', 'images']))
+    }
+  }).filter(item => item.productId || item.productName || item.content)
+}
+
+function downloadReviewTemplate() {
+  if (!window.XLSX) { toast('Excel 组件还没加载完成'); return }
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ['商品ID', '商品名称', '评价人', '评分', '评价内容', '评价时间', '图片'],
+    ['m0123456789abcdef01234567', '', '小欢喜', 5, '质量很好，包装也用心', '2026-12-01 10:30', ''],
+    ['', '示例商品名称', '匿名用户', 4, '不错，下次还来', '', '']
+  ])
+  sheet['!cols'] = [28, 20, 12, 8, 40, 18, 30].map(wch => ({ wch }))
+  const note = XLSX.utils.aoa_to_sheet([
+    ['列', '说明'],
+    ['商品ID', '和商品名称二选一，优先用商品ID（在商品列表里点「复制」就能拿到）。'],
+    ['商品名称', '要和商城里的商品名一模一样；重名时请改用商品ID。'],
+    ['评价人', '可以空着，空着显示「用户」。'],
+    ['评分', '必填，填 1 到 5。'],
+    ['评价内容', '必填，最多 500 字。'],
+    ['评价时间', '可以空着，空着就是导入的时间。格式如 2026-12-01 10:30。'],
+    ['图片', '可以空着。多张用逗号隔开，填 http 或 https 链接，最多 9 张。'],
+    ['防重复', '同一商品、同一评价人、同分、同内容、同时间的评价重复导入会自动跳过。']
+  ])
+  const book = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(book, sheet, '评价')
+  XLSX.utils.book_append_sheet(book, note, '说明')
+  XLSX.writeFile(book, '评价导入模板.xlsx')
+}
+
 async function renderReviews(view) {
   const res = await loadList('reviews', 'getReviews')
   if (tab !== 'reviews') return
-  view.innerHTML = `<div class="card"><table>
-    <tr><th>商品</th><th>评分</th><th>内容</th><th>时间</th><th></th></tr>
-    ${(res.list || []).map(r => `<tr>
-      <td>${esc(r.productName)}</td><td>${r.rating || 0} 星</td>
-      <td>${esc(r.content)}</td><td>${dateText(r.createTime)}</td>
-      <td><button class="btn danger small" data-del="${r._id}">删除</button></td>
-    </tr>`).join('') || '<tr><td colspan="5">暂无评价</td></tr>'}
-  </table>${pager('reviews', res.total, '条')}</div>`
+  view._reviewProduct = null
+  view.innerHTML = `
+    <div style="display:grid;gap:14px">
+      <div class="card">
+        <h3 style="margin:0 0 6px">录入评价</h3>
+        <p class="hint">先关联商品，再填评价。录入后会出现在商品详情的评价里，也会计入商品评分。同一个商品可以录多条。</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <input id="reviewProdKw" placeholder="输入商品名关键词，或粘贴商品ID" style="flex:1;min-width:220px">
+          <button class="btn" id="reviewProdSearch" type="button">搜索商品</button>
+        </div>
+        <div id="reviewProdResults" style="margin-top:8px"></div>
+        <div id="reviewProdPicked" class="hint" style="margin-top:8px">还没有关联商品</div>
+        <form id="reviewAddForm">
+          <div class="row2">
+            <div><label>评价人</label><input name="nickName" maxlength="30" placeholder="空着显示「用户」"></div>
+            <div><label>评分</label><select name="rating"><option value="5">5 星</option><option value="4">4 星</option><option value="3">3 星</option><option value="2">2 星</option><option value="1">1 星</option></select></div>
+          </div>
+          <label>评价内容</label>
+          <textarea name="content" rows="3" maxlength="500" required placeholder="写这条评价的内容，最多 500 字"></textarea>
+          <label>评价时间（可空，空着就是现在）</label>
+          <input name="createTime" type="datetime-local">
+          <button class="btn" style="margin-top:14px" type="submit">保存评价</button>
+        </form>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 6px">Excel 导入评价</h3>
+        <p class="hint">按模板填好后一次导入多条。每行关联一个商品：填商品ID 最稳妥，也可以填和商城里一模一样的商品名称。重复导入同一份表会自动跳过。</p>
+        <input class="hidden" id="reviewFile" type="file" accept=".xlsx,.xls">
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" id="reviewTemplate" type="button">下载评价模板</button>
+          <button class="btn" id="reviewImport" type="button">导入 Excel</button>
+        </div>
+      </div>
+      <div class="card"><table>
+        <tr><th>商品</th><th>评价人</th><th>评分</th><th>内容</th><th>时间</th><th>来源</th><th></th></tr>
+        ${(res.list || []).map(r => `<tr>
+          <td>${esc(r.productName)}</td><td>${esc(r.nickName || '用户')}</td><td>${r.rating || 0} 星</td>
+          <td>${esc(r.content)}</td><td>${dateText(r.createTime)}</td>
+          <td>${r.source === 'admin' ? '后台录入' : '用户评价'}</td>
+          <td><button class="btn danger small" data-del="${r._id}">删除</button></td>
+        </tr>`).join('') || '<tr><td colspan="7">暂无评价</td></tr>'}
+      </table>${pager('reviews', res.total, '条')}</div>
+    </div>`
+  const picked = document.getElementById('reviewProdPicked')
+  const results = document.getElementById('reviewProdResults')
+  document.getElementById('reviewProdSearch').onclick = async () => {
+    const keyword = document.getElementById('reviewProdKw').value.trim()
+    if (!keyword) { toast('先输入商品名或商品ID'); return }
+    try {
+      const found = await api('admin', { action: 'getProducts', page: 1, pageSize: 20, keyword })
+      const list = found.list || []
+      if (!list.length) { results.innerHTML = '<p class="hint">没有找到这个商品，换个关键词试试</p>'; return }
+      results.innerHTML = list.map(p => `<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #f0ece6">
+        <span style="flex:1">${esc(p.name)}<br><span class="hint">ID：${esc(p._id)}</span></span>
+        <button class="btn ghost small" type="button" data-pick="${esc(p._id)}" data-name="${esc(p.name)}">选这个</button>
+      </div>`).join('')
+      results.querySelectorAll('[data-pick]').forEach(btn => {
+        btn.onclick = () => {
+          view._reviewProduct = { _id: btn.dataset.pick, name: btn.dataset.name }
+          picked.textContent = '已关联商品：' + btn.dataset.name + '（' + btn.dataset.pick + '）'
+          results.innerHTML = ''
+        }
+      })
+    } catch (ex) { toast(ex.message) }
+  }
+  document.getElementById('reviewAddForm').onsubmit = async (e) => {
+    e.preventDefault()
+    if (!view._reviewProduct) { toast('请先搜索并关联商品'); return }
+    const fd = new FormData(e.target)
+    try {
+      await api('admin', {
+        action: 'addReview',
+        productId: view._reviewProduct._id,
+        nickName: fd.get('nickName'),
+        rating: Number(fd.get('rating')),
+        content: fd.get('content'),
+        createTime: fd.get('createTime') || ''
+      })
+      toast('评价已保存')
+      renderReviews(view)
+    } catch (ex) { toast(ex.message) }
+  }
+  document.getElementById('reviewTemplate').onclick = downloadReviewTemplate
+  document.getElementById('reviewImport').onclick = () => document.getElementById('reviewFile').click()
+  document.getElementById('reviewFile').onchange = async () => {
+    const file = document.getElementById('reviewFile').files[0]
+    document.getElementById('reviewFile').value = ''
+    if (!file) return
+    try {
+      const rows = parseReviewSheet(await file.arrayBuffer())
+      if (!rows.length) { toast('表格里没有评价'); return }
+      const preview = rows.slice(0, 8).map(item => `<tr><td>${esc(item.productId || item.productName)}</td><td>${esc(item.nickName || '用户')}</td><td>${esc(item.rating)}</td><td>${esc(item.content)}</td></tr>`).join('')
+      document.body.insertAdjacentHTML('beforeend', `<div class="modal" id="reviewImportModal"><div class="card">
+        <h3>导入 ${esc(file.name)}</h3>
+        <p class="hint">共 ${rows.length} 条评价。商品ID 或商品名称对不上的、评分不对的、重复的会被跳过并告诉你原因。</p>
+        <table><tr><th>商品</th><th>评价人</th><th>评分</th><th>内容</th></tr>${preview}</table>
+        <div id="reviewImportResult" style="margin-top:10px"></div>
+        <div class="actions" style="margin-top:14px">
+          <button class="btn" id="reviewImportGo" type="button">开始导入</button>
+          <button class="btn ghost" id="reviewImportCancel" type="button">取消</button>
+        </div>
+      </div></div>`)
+      document.getElementById('reviewImportCancel').onclick = () => document.getElementById('reviewImportModal').remove()
+      document.getElementById('reviewImportGo').onclick = async () => {
+        const button = document.getElementById('reviewImportGo')
+        const resultBox = document.getElementById('reviewImportResult')
+        button.disabled = true
+        let created = 0
+        const skipped = []
+        try {
+          for (let i = 0; i < rows.length; i += 50) {
+            button.textContent = '正在导入 ' + Math.min(i + 50, rows.length) + '/' + rows.length
+            const result = await api('admin', { action: 'importReviews', rows: rows.slice(i, i + 50) })
+            created += result.created || 0
+            for (const item of result.skipped || []) skipped.push('第 ' + item.row + ' 行：' + item.message)
+          }
+          resultBox.innerHTML = `<p class="hint">导入完成：成功 ${created} 条${skipped.length ? '，跳过 ' + skipped.length + ' 条' : ''}。</p>` +
+            (skipped.length ? `<div class="err">${skipped.slice(0, 10).map(esc).join('<br>')}${skipped.length > 10 ? '<br>…' : ''}</div>` : '')
+          button.textContent = '导入完成'
+          document.getElementById('reviewImportCancel').textContent = '关闭'
+          toast('已导入 ' + created + ' 条评价')
+          renderReviews(view)
+        } catch (ex) {
+          resultBox.innerHTML = `<div class="err">${esc(ex.message)}</div>`
+          button.disabled = false
+          button.textContent = '重新导入'
+        }
+      }
+    } catch (ex) { toast(ex.message) }
+  }
   view.onclick = async (e) => {
     if (!e.target.dataset.del || !confirm('删除这条评价？')) return
     try { await api('admin', { action: 'deleteReview', reviewId: e.target.dataset.del }); toast('已删除'); renderReviews(view) }
