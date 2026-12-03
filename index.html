@@ -312,6 +312,22 @@ function fileToJpeg(file) {
   })
 }
 
+async function uploadIconFile(file) {
+  if (!file) throw new Error('请选择图片')
+  if (!file.type.startsWith('image/')) throw new Error('请选择图片文件')
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  if (!bytes.length) throw new Error('图片是空的')
+  if (bytes.length > 2 * 1024 * 1024) throw new Error('图片需小于 2MB')
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  const ext = file.type === 'image/png' ? 'png' : 'jpg'
+  const res = await api('admin', { action: 'uploadImage', content: btoa(binary), folder: 'icons', ext })
+  if (!res || !res.fileID) throw new Error('上传失败')
+  return res
+}
+
 async function uploadLocalImage(file, folder) {
   if (!file) throw new Error('请选择图片')
   if (!file.type.startsWith('image/')) throw new Error('请选择图片文件')
@@ -1313,11 +1329,34 @@ async function renderNotice(view) {
 async function renderShop(view) {
   const display = await api('admin', { action: 'getShopDisplay' })
   const promo = await api('admin', { action: 'getRechargePromo' }).catch(() => null)
+  const menuIconsRes = await api('admin', { action: 'getMenuIcons' }).catch(() => null)
   if (tab !== 'shop') return
   view._display = display
   view._promo = promo || { enabled: true, threshold: 500, gift: 100, giftRatioPct: 10, startTime: '', endTime: '' }
+  view._menuIcons = (menuIconsRes && menuIconsRes.icons) || {}
   const promoStart = dateInput(view._promo.startTime) || dateInput(new Date())
   const promoEnd = dateInput(view._promo.endTime) || dateInput(new Date(Date.now() + 90 * 86400000))
+  const iconDefs = [
+    ['profile', '编辑资料', '✏️'], ['wallet', '我的钱包', '👛'], ['favorite', '我的收藏', '❤️'],
+    ['coupons', '我的优惠券', '🎫'], ['prizes', '我的奖品', '🎁'], ['address', '收货地址', '📍'],
+    ['agreement', '用户协议', '📋'], ['privacy', '隐私政策', '🔒'], ['returns', '退换货说明', '📦'],
+    ['service', '联系客服', '💬'], ['logout', '退出登录', '🚪'], ['admin', '进入管理后台', '⚙️'],
+    ['orderPending', '待付款', '⏳'], ['orderPaid', '待发货', '📦'], ['orderShipped', '待收货', '🚚'], ['orderDelivered', '已完成', '✅']
+  ]
+  view._iconDefs = iconDefs
+  const iconUrls = await cloudUrls(Object.values(view._menuIcons))
+  const iconRows = iconDefs.map(([key, label, def]) => {
+    const value = view._menuIcons[key] || ''
+    const isImg = value.startsWith('cloud://') || /^https?:\/\//i.test(value)
+    const src = isImg ? (iconUrls[value] || (value.startsWith('http') ? value : '')) : ''
+    return `<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #f0ece6">
+      <span style="width:36px;height:36px;display:flex;align-items:center;justify-content:center;font-size:22px;background:#faf6f2;border-radius:8px;flex-shrink:0">${src ? `<img src="${esc(src)}" style="width:28px;height:28px;object-fit:contain">` : esc(isImg ? '🖼️' : (value || def))}</span>
+      <span style="width:110px;flex-shrink:0">${label}</span>
+      <input name="mi_${key}" value="${isImg ? '' : esc(value)}" placeholder="默认 ${def}" style="width:120px">
+      <button class="btn ghost" type="button" data-icon-upload="${key}">上传图片</button>
+      <button class="btn ghost" type="button" data-icon-clear="${key}">恢复默认</button>
+    </div>`
+  }).join('')
   const urls = await cloudUrls([display.serviceQr || ''])
   const qr = showSrc(display.serviceQr, urls)
   view.innerHTML = `
@@ -1365,6 +1404,15 @@ async function renderShop(view) {
           <button class="btn" style="margin-top:14px" type="submit">保存活动设置</button>
         </form>
       </div>
+      <div class="card">
+        <h3 style="margin:0 0 6px">个人中心图标</h3>
+        <p class="hint">小程序「我的」页面每个入口的图标都能在这里换：填一个表情符号，或者上传一张图片（建议正方形 PNG，显示约 40×40）。留空就是用默认图标。保存后小程序约两分钟内换上新图标，用户不用更新版本。</p>
+        <form id="menuIconForm">
+          ${iconRows}
+          <input class="hidden" id="menuIconFile" type="file" accept="image/*">
+          <button class="btn" style="margin-top:14px" type="submit">保存图标设置</button>
+        </form>
+      </div>
     </div>`
   document.getElementById('salesForm').onsubmit = async (e) => {
     e.preventDefault()
@@ -1395,6 +1443,55 @@ async function renderShop(view) {
       })
       toast('首充活动已保存')
       renderShop(view)
+    } catch (ex) { toast(ex.message) }
+  }
+  const collectMenuIcons = () => {
+    const icons = {}
+    for (const [key] of view._iconDefs) {
+      const input = document.querySelector(`[name="mi_${key}"]`)
+      const typed = input ? input.value.trim() : ''
+      const current = view._menuIcons[key] || ''
+      const currentIsImg = current.startsWith('cloud://') || /^https?:\/\//i.test(current)
+      icons[key] = typed || (currentIsImg ? current : '')
+    }
+    return icons
+  }
+  const saveMenuIcons = async (icons) => {
+    const res = await api('admin', { action: 'saveMenuIcons', icons })
+    view._menuIcons = (res && res.icons) || icons
+    toast('图标已保存')
+    renderShop(view)
+  }
+  document.getElementById('menuIconForm').onsubmit = async (e) => {
+    e.preventDefault()
+    try { await saveMenuIcons(collectMenuIcons()) } catch (ex) { toast(ex.message) }
+  }
+  let menuIconTarget = ''
+  view.querySelectorAll('[data-icon-upload]').forEach(btn => {
+    btn.onclick = () => {
+      menuIconTarget = btn.dataset.iconUpload
+      document.getElementById('menuIconFile').click()
+    }
+  })
+  view.querySelectorAll('[data-icon-clear]').forEach(btn => {
+    btn.onclick = async () => {
+      try {
+        const icons = collectMenuIcons()
+        icons[btn.dataset.iconClear] = ''
+        await saveMenuIcons(icons)
+      } catch (ex) { toast(ex.message) }
+    }
+  })
+  document.getElementById('menuIconFile').onchange = async () => {
+    const file = document.getElementById('menuIconFile').files[0]
+    document.getElementById('menuIconFile').value = ''
+    if (!file || !menuIconTarget) return
+    try {
+      toast('正在上传…')
+      const uploaded = await uploadIconFile(file)
+      const icons = collectMenuIcons()
+      icons[menuIconTarget] = uploaded.fileID
+      await saveMenuIcons(icons)
     } catch (ex) { toast(ex.message) }
   }
   document.getElementById('serviceQrPick').onclick = () => document.getElementById('serviceQrFile').click()
