@@ -1373,6 +1373,18 @@ async function renderShop(view) {
         </form>
       </div>
       <div class="card">
+        <h3 style="margin:0 0 6px">钱包</h3>
+        <p class="hint">默认隐藏。隐藏时，小程序「我的」不出现钱包，结算也不用余额抵扣，也不能充值。改成显示后，大约两分钟内在小程序里出现。已经用钱包付过的订单，退款仍会退回钱包。</p>
+        <form id="walletForm">
+          <label>小程序里是否显示钱包</label>
+          <select name="walletVisible">
+            <option value="false" ${display.walletVisible ? '' : 'selected'}>隐藏</option>
+            <option value="true" ${display.walletVisible ? 'selected' : ''}>显示</option>
+          </select>
+          <button class="btn" style="margin-top:14px" type="submit">保存</button>
+        </form>
+      </div>
+      <div class="card">
         <h3 style="margin:0 0 6px">客服二维码</h3>
         <p class="hint">上传后出现在小程序「我的 → 联系客服」。顾客长按可以识别。换图后大约两分钟内生效。</p>
         ${qr ? `<img src="${esc(qr)}" alt="客服二维码" style="width:160px;height:160px;object-fit:contain;background:#f6f1ec;border-radius:8px">` : '<p class="hint">还没有上传</p>'}
@@ -1425,6 +1437,21 @@ async function renderShop(view) {
         serviceQr: view._display.serviceQr || ''
       })
       toast('展示销量已保存')
+      renderShop(view)
+    } catch (ex) { toast(ex.message) }
+  }
+  document.getElementById('walletForm').onsubmit = async (e) => {
+    e.preventDefault()
+    const fd = new FormData(e.target)
+    try {
+      await api('admin', {
+        action: 'saveShopDisplay',
+        salesBase: view._display.salesBase || 0,
+        salesSpan: view._display.salesSpan || 0,
+        serviceQr: view._display.serviceQr || '',
+        walletVisible: fd.get('walletVisible') === 'true'
+      })
+      toast(fd.get('walletVisible') === 'true' ? '钱包已显示' : '钱包已隐藏')
       renderShop(view)
     } catch (ex) { toast(ex.message) }
   }
