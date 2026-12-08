@@ -1649,7 +1649,7 @@ function openShip(view, orderNo) {
   modal.className = 'modal'
   modal.innerHTML = `<form class="card" id="shipForm">
     <h3>发货 ${esc(orderNo)}</h3>
-    <p class="hint">提交后会同步到微信发货信息，货款才能结算。顺丰必须有收货人手机号。</p>
+    <p class="hint">提交后会同步到微信发货信息，货款才能结算。顺丰必须有收货人手机号。如果已经在微信商家后台发过货，勾选下面「只更新商城状态」再提交。</p>
     <label>发货方式</label>
     <select name="logisticsType" id="shipMode">
       <option value="1">快递</option>
@@ -1662,6 +1662,11 @@ function openShip(view, orderNo) {
       <label>运单号</label>
       <input name="trackingNo" placeholder="只填字母和数字" autocomplete="off" required>
     </div>
+    <label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-weight:500">
+      <input name="skipWechat" type="checkbox" value="1" style="width:auto">
+      微信里已经发过货了，只更新商城状态
+    </label>
+    <div id="shipError" class="err" style="display:none;margin-top:10px"></div>
     <div class="actions" style="margin-top:14px">
       <button class="btn" type="submit">确认发货</button>
       <button class="btn ghost" type="button" id="cancelShip">取消</button>
@@ -1670,6 +1675,7 @@ function openShip(view, orderNo) {
   document.body.appendChild(modal)
   const express = modal.querySelector('#shipExpress')
   const tracking = express.querySelector('input')
+  const errBox = modal.querySelector('#shipError')
   modal.querySelector('#shipMode').onchange = (event) => {
     const courier = event.target.value === '1'
     express.classList.toggle('hidden', !courier)
@@ -1680,22 +1686,30 @@ function openShip(view, orderNo) {
     event.preventDefault()
     const form = new FormData(event.target)
     const logisticsType = Number(form.get('logisticsType'))
+    const skipWechat = form.get('skipWechat') === '1'
     const button = event.target.querySelector('button[type="submit"]')
     button.disabled = true
+    errBox.style.display = 'none'
     try {
       await api('admin', {
         action: 'shipOrder',
         orderNo,
         logisticsType,
         expressCompany: logisticsType === 1 ? form.get('expressCompany') : '',
-        trackingNo: logisticsType === 1 ? String(form.get('trackingNo') || '').trim() : ''
+        trackingNo: logisticsType === 1 ? String(form.get('trackingNo') || '').trim() : '',
+        skipWechat
       })
       modal.remove()
-      toast('已发货，微信发货信息已录入')
+      toast(skipWechat ? '商城已改为已发货' : '已发货，微信发货信息已录入')
       renderOrders(view)
     } catch (error) {
       button.disabled = false
-      toast(error.message)
+      const msg = error.message || '发货失败'
+      errBox.textContent = msg + (msg.includes('微信') || msg.includes('发货')
+        ? '。如果微信商家后台已经发过，请勾选「只更新商城状态」再试一次。'
+        : '')
+      errBox.style.display = 'block'
+      toast(msg)
     }
   }
 }
